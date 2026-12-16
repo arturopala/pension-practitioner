@@ -1,0 +1,1435 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "pension-practitioner",
+    "version": "0.x",
+    "description": "Backend for the Pension Scheme Practitioner (PSP) journeys of Manage Pension Schemes. Called by pension-practitioner-frontend (and the email service for delivery callbacks). Derived from conf/prod.routes, conf/app.routes, the controllers, auth actions, connectors and models."
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8209",
+      "description": "Local (sbt run / service manager)"
+    }
+  ],
+  "security": [
+    {
+      "govukBearer": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Registration",
+      "description": "Register the would-be practitioner with the tax platform (with or without a UK identifier) to obtain a SAFE ID."
+    },
+    {
+      "name": "Journey cache",
+      "description": "Opaque per-user store of frontend journey answers."
+    },
+    {
+      "name": "Subscription",
+      "description": "Subscribe, view, amend and deregister the practitioner."
+    },
+    {
+      "name": "Scheme association",
+      "description": "Authorise or de-authorise a practitioner on a pension scheme."
+    },
+    {
+      "name": "Minimal details",
+      "description": "Cached minimal profile of the signed-in practitioner."
+    },
+    {
+      "name": "Email callbacks",
+      "description": "Delivery-status callbacks from the email service."
+    },
+    {
+      "name": "Platform",
+      "description": "Bootstrap health check."
+    }
+  ],
+  "paths": {
+    "/pension-practitioner/register-with-id/individual": {
+      "post": {
+        "tags": [
+          "Registration"
+        ],
+        "summary": "Register an individual by NINO",
+        "operationId": "registerWithIdIndividual",
+        "parameters": [
+          {
+            "name": "nino",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "National Insurance number of the individual; interpolated into the upstream URL without format validation."
+          }
+        ],
+        "x-downstream": {
+          "service": "des-hod",
+          "method": "POST",
+          "path": "/registration/individual/nino/{nino}"
+        },
+        "description": "Proxied to **des-hod** as `POST /registration/individual/nino/{nino}`.\n\nAuth: Signed in (any enrolment).\n\nSends {regime: PODP, requiresNameMatch: false, isAnAgent: false}. Request body is ignored.",
+        "responses": {
+          "200": {
+            "description": "Registration found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterWithIdResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "nino header missing (ErrorResponse), or upstream 400 body passed through.",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Upstream 403 body passed through."
+          },
+          "404": {
+            "description": "Upstream 404 body passed through (no match)."
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          }
+        }
+      }
+    },
+    "/pension-practitioner/register-with-id/organisation": {
+      "post": {
+        "tags": [
+          "Registration"
+        ],
+        "summary": "Register an organisation by UTR (with name match)",
+        "operationId": "registerWithIdOrganisation",
+        "parameters": [
+          {
+            "name": "utr",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Unique Taxpayer Reference of the organisation; interpolated into the upstream URL without format validation."
+          }
+        ],
+        "x-downstream": {
+          "service": "des-hod",
+          "method": "POST",
+          "path": "/registration/organisation/utr/{utr}"
+        },
+        "description": "Proxied to **des-hod** as `POST /registration/organisation/utr/{utr}`.\n\nAuth: Signed in (any enrolment).\n\nSends {regime: PODP, requiresNameMatch: true, isAnAgent: false, organisation}.",
+        "requestBody": {
+          "required": true,
+          "description": "Organisation name and type used for name matching.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrganisationWithId"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Registration found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterWithIdResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "utr header or JSON body missing (ErrorResponse), or upstream 400 body passed through."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Upstream 403 body passed through."
+          },
+          "404": {
+            "description": "Upstream 404 body passed through (no match)."
+          },
+          "500": {
+            "description": "Includes an invalid organisation body (missing field / unknown organisationType) - JsResultException is not mapped to 400.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          }
+        }
+      }
+    },
+    "/pension-practitioner/register-with-no-id/organisation": {
+      "post": {
+        "tags": [
+          "Registration"
+        ],
+        "summary": "Register an organisation without a UK identifier",
+        "operationId": "registrationNoIdOrganisation",
+        "x-downstream": {
+          "service": "des-hod",
+          "method": "POST",
+          "path": "/registration/02.00.00/organisation"
+        },
+        "description": "Proxied to **des-hod** as `POST /registration/02.00.00/organisation`.\n\nAuth: Signed in (any enrolment).\n\nBody parsed by parse.json[OrganisationRegistrant] before authentication. A 32-char acknowledgementReference is generated per call.",
+        "requestBody": {
+          "required": true,
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrganisationRegistrant"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterWithoutIdResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON or JSON validation error (ErrorResponse, before auth), or upstream 400 body passed through."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Upstream 403 body passed through."
+          },
+          "404": {
+            "description": "Upstream 404 body passed through."
+          },
+          "415": {
+            "description": "Content-Type is not JSON (body parser)."
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          }
+        }
+      }
+    },
+    "/pension-practitioner/register-with-no-id/individual": {
+      "post": {
+        "tags": [
+          "Registration"
+        ],
+        "summary": "Register an individual without a UK identifier",
+        "operationId": "registrationNoIdIndividual",
+        "x-downstream": {
+          "service": "des-hod",
+          "method": "POST",
+          "path": "/registration/02.00.00/individual"
+        },
+        "description": "Proxied to **des-hod** as `POST /registration/02.00.00/individual`.\n\nAuth: Signed in (any enrolment).\n\nBody parsed by parse.json[RegisterWithoutIdIndividualRequest] before authentication. A 32-char acknowledgementReference is generated per call.",
+        "requestBody": {
+          "required": true,
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterWithoutIdIndividualRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterWithoutIdResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid JSON or JSON validation error (ErrorResponse, before auth), or upstream 400 body passed through."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Upstream 403 body passed through."
+          },
+          "404": {
+            "description": "Upstream 404 body passed through."
+          },
+          "415": {
+            "description": "Content-Type is not JSON (body parser)."
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          }
+        }
+      }
+    },
+    "/pension-practitioner/journey-cache": {
+      "get": {
+        "tags": [
+          "Journey cache"
+        ],
+        "summary": "Get the caller's journey answers",
+        "operationId": "getJourneyCache",
+        "description": "Auth: Signed in (any enrolment); keyed by externalId.",
+        "responses": {
+          "200": {
+            "description": "Stored JSON (decrypted).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Free-form JSON."
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "description": "Nothing stored (empty body)."
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Journey cache"
+        ],
+        "summary": "Save (upsert) the caller's journey answers",
+        "operationId": "saveJourneyCache",
+        "description": "Auth: Signed in (any enrolment); keyed by externalId.\n\nAny JSON accepted; encrypted at rest when a key is configured; expiry reset on every save.",
+        "requestBody": {
+          "required": true,
+          "description": "JSON document.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "description": "Free-form JSON."
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Saved (empty body)."
+          },
+          "400": {
+            "description": "Body missing or not JSON (empty body)."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Journey cache"
+        ],
+        "summary": "Delete the caller's journey answers",
+        "operationId": "removeJourneyCache",
+        "description": "Auth: Signed in (any enrolment); keyed by externalId.",
+        "responses": {
+          "200": {
+            "description": "Deleted (or nothing to delete)."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          }
+        }
+      }
+    },
+    "/pension-practitioner/subscribePsp/{journeyType}": {
+      "post": {
+        "tags": [
+          "Subscription"
+        ],
+        "summary": "Create or amend a PSP subscription",
+        "operationId": "subscribePsp",
+        "parameters": [
+          {
+            "name": "journeyType",
+            "in": "path",
+            "required": true,
+            "description": "Bound to the JourneyType enum; not otherwise used.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PSPSubscription",
+                "PSPAmendment",
+                "PSPDeregistration"
+              ]
+            }
+          }
+        ],
+        "x-downstream": {
+          "service": "if-hod",
+          "method": "POST",
+          "path": "/pension-online/subscriptions/psp"
+        },
+        "description": "Proxied to **if-hod** as `POST /pension-online/subscriptions/psp`.\n\nAuth: Signed in (any enrolment).",
+        "requestBody": {
+          "required": true,
+          "description": "User answers; subscriptionType \"Variation\" selects the amendment mapping.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PspUserAnswers"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Upstream body passed through (contains pspid).",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassThrough"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown journeyType (path binder), body missing (ErrorResponse), or upstream 400 body passed through."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Upstream 403 body passed through (ACTIVE_PSPID is treated as success but status is still 403)."
+          },
+          "404": {
+            "description": "Upstream 404 body passed through."
+          },
+          "500": {
+            "description": "Includes user answers that cannot be transformed (JsResultException).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          }
+        }
+      }
+    },
+    "/pension-practitioner/getPsp-self": {
+      "get": {
+        "tags": [
+          "Subscription"
+        ],
+        "summary": "Get the signed-in PSP's subscription details as user answers",
+        "operationId": "getPspDetailsSelf",
+        "x-downstream": {
+          "service": "if-hod",
+          "method": "GET",
+          "path": "/pension-online/subscriptions/psp/{pspId}"
+        },
+        "description": "Proxied to **if-hod** as `GET /pension-online/subscriptions/psp/{pspId}`.\n\nAuth: HMRC-PODSPP-ORG (PspID).",
+        "responses": {
+          "200": {
+            "description": "Transformed details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PspUserAnswers"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenEnrolment"
+          },
+          "500": {
+            "description": "Includes an upstream payload that cannot be transformed, or a PspID enrolment value that is not 8 digits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/UpstreamPassThrough"
+          }
+        }
+      }
+    },
+    "/pension-practitioner/deregisterPsp-self": {
+      "post": {
+        "tags": [
+          "Subscription"
+        ],
+        "summary": "Deregister the signed-in PSP",
+        "operationId": "deregisterPspSelf",
+        "x-downstream": {
+          "service": "if-hod",
+          "method": "POST",
+          "path": "/pension-online/de-registration/podp/pspid/{pspId}"
+        },
+        "description": "Proxied to **if-hod** as `POST /pension-online/de-registration/podp/pspid/{pspId}`.\n\nAuth: HMRC-PODSPP-ORG (PspID).",
+        "requestBody": {
+          "required": true,
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "Forwarded unchanged. Contract (deregister1469.json): deregistrationDate (yyyy-MM-dd), reason \"1\", optional reasonDescription.",
+                "additionalProperties": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Upstream body passed through.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassThrough"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Body missing (ErrorResponse), or upstream 400 body passed through."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Enrolment missing, or upstream 403 body passed through."
+          },
+          "404": {
+            "description": "Upstream 404 body passed through."
+          },
+          "500": {
+            "$ref": "#/components/responses/ServerError"
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          }
+        }
+      }
+    },
+    "/pension-practitioner/can-deregister-self": {
+      "get": {
+        "tags": [
+          "Subscription"
+        ],
+        "summary": "Can the signed-in PSP deregister (no Open schemes)?",
+        "operationId": "canDeregisterSelf",
+        "x-downstream": {
+          "service": "pensions-scheme",
+          "method": "GET",
+          "path": "/pensions-scheme/list-of-schemes-self"
+        },
+        "description": "Proxied to **pensions-scheme** as `GET /pensions-scheme/list-of-schemes-self`.\n\nAuth: HMRC-PODSPP-ORG (PspID).",
+        "responses": {
+          "200": {
+            "description": "true when the PSP has no schemes or none with schemeStatus \"Open\".",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenEnrolment"
+          },
+          "500": {
+            "description": "Includes a list-of-schemes response that does not parse.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/UpstreamPassThrough"
+          }
+        }
+      }
+    },
+    "/pension-practitioner/authorise-psp/{srn}": {
+      "post": {
+        "tags": [
+          "Scheme association"
+        ],
+        "summary": "PSA authorises a PSP on a scheme",
+        "operationId": "authorisePspSrn",
+        "parameters": [
+          {
+            "name": "srn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Scheme reference number, ^S[0-9]{10}$ (path binder)."
+          },
+          {
+            "name": "pstr",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Pension Scheme Tax Reference of the scheme; interpolated into the upstream URL. Not checked against the authorised SRN."
+          }
+        ],
+        "x-downstream": {
+          "service": "if-hod",
+          "method": "POST",
+          "path": "/pension-online/association/pods/{pstr}"
+        },
+        "description": "Proxied to **if-hod** as `POST /pension-online/association/pods/{pstr}`.\n\nAuth: HMRC-PODS-ORG (PsaID) + PSA associated with srn.",
+        "requestBody": {
+          "required": true,
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "Forwarded unchanged; not validated."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Upstream body passed through.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassThrough"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "srn not matching the pattern, pstr header or JSON body missing (ErrorResponse), association check 400, or upstream 400 body passed through."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Enrolment missing; PSA not associated with the scheme (text/plain); or upstream 403 body passed through."
+          },
+          "404": {
+            "description": "Association check 404, or upstream 404 body passed through."
+          },
+          "500": {
+            "description": "Includes association check returning 403 or a non-boolean body.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          }
+        }
+      }
+    },
+    "/pension-practitioner/de-authorise-psp/{srn}": {
+      "post": {
+        "tags": [
+          "Scheme association"
+        ],
+        "summary": "PSA removes a PSP from a scheme",
+        "operationId": "deAuthorisePspSrn",
+        "parameters": [
+          {
+            "name": "srn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Scheme reference number, ^S[0-9]{10}$ (path binder)."
+          },
+          {
+            "name": "pstr",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Pension Scheme Tax Reference of the scheme; interpolated into the upstream URL. Not checked against the authorised SRN."
+          }
+        ],
+        "x-downstream": {
+          "service": "if-hod",
+          "method": "POST",
+          "path": "/pension-online/cease-scheme/pods/{pstr}"
+        },
+        "description": "Proxied to **if-hod** as `POST /pension-online/cease-scheme/pods/{pstr}`.\n\nAuth: HMRC-PODS-ORG (PsaID) + PSA associated with srn; initiatedIDNumber == PsaID.",
+        "requestBody": {
+          "required": true,
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "initiatedIDNumber": {
+                    "type": "string",
+                    "description": "Must equal the caller's PsaID."
+                  }
+                },
+                "required": [
+                  "initiatedIDNumber"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Upstream body passed through.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassThrough"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "srn invalid, pstr/body missing (ErrorResponse); initiatedIDNumber absent or not a string (text/plain); upstream 400 body passed through."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Enrolment missing; PSA not associated; initiatedIDNumber differs from caller (text/plain \"initiatedIDNumber authentication condition failed\"); upstream 403 body passed through."
+          },
+          "404": {
+            "description": "Association check 404, or upstream 404 body passed through."
+          },
+          "500": {
+            "description": "Includes initiatedIDNumber not in PsaID format (PsaId require), association check 403/non-boolean.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          }
+        }
+      }
+    },
+    "/pension-practitioner/de-authorise-psp-self/{srn}": {
+      "post": {
+        "tags": [
+          "Scheme association"
+        ],
+        "summary": "PSP removes itself from a scheme",
+        "operationId": "deAuthorisePspSelf",
+        "parameters": [
+          {
+            "name": "srn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Scheme reference number, ^S[0-9]{10}$ (path binder)."
+          },
+          {
+            "name": "pstr",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Pension Scheme Tax Reference of the scheme; interpolated into the upstream URL. Not checked against the authorised SRN."
+          }
+        ],
+        "x-downstream": {
+          "service": "if-hod",
+          "method": "POST",
+          "path": "/pension-online/cease-scheme/pods/{pstr}"
+        },
+        "description": "Proxied to **if-hod** as `POST /pension-online/cease-scheme/pods/{pstr}`.\n\nAuth: HMRC-PODSPP-ORG (PspID) + PSP associated with srn; ceaseNumber == initiatedIDNumber == PspID.",
+        "requestBody": {
+          "required": true,
+          "description": "",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "ceaseNumber": {
+                    "type": "string",
+                    "description": "Must equal the caller's PspID."
+                  },
+                  "initiatedIDNumber": {
+                    "type": "string",
+                    "description": "Must equal the caller's PspID."
+                  }
+                },
+                "required": [
+                  "ceaseNumber",
+                  "initiatedIDNumber"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Upstream body passed through.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "$ref": "#/components/schemas/PassThrough"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "srn invalid, pstr/body missing (ErrorResponse); ceaseNumber/initiatedIDNumber absent or not a string (text/plain); upstream 400 body passed through."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Enrolment missing; PSP not associated; an ID differs from the caller (text/plain); upstream 403 body passed through."
+          },
+          "404": {
+            "description": "Association check 404, or upstream 404 body passed through."
+          },
+          "500": {
+            "description": "Includes an ID not in PspID format (PspId require), association check 403/non-boolean.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "$ref": "#/components/responses/BadGateway"
+          }
+        }
+      }
+    },
+    "/pension-practitioner/email-status-response/{journeyType}/{requestId}/{email}/{pspId}": {
+      "post": {
+        "tags": [
+          "Email callbacks"
+        ],
+        "summary": "Email delivery-status callback; audits each non-Opened event",
+        "operationId": "retrieveStatus",
+        "parameters": [
+          {
+            "name": "journeyType",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "PSPSubscription",
+                "PSPAmendment",
+                "PSPDeregistration"
+              ]
+            }
+          },
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Frontend-generated request id; copied into the audit event unvalidated."
+          },
+          {
+            "name": "email",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Email address encrypted with queryParameter.encryption."
+          },
+          {
+            "name": "pspId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "PspID encrypted with queryParameter.encryption."
+          }
+        ],
+        "description": "Auth: None (unauthenticated callback); identity carried in encrypted path segments.",
+        "requestBody": {
+          "required": true,
+          "description": "Parsed with tolerantJson (any Content-Type).",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailEvents"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Events audited (empty body)."
+          },
+          "400": {
+            "description": "Unknown journeyType, body not JSON (ErrorResponse) or not an EmailEvents document (text/plain)."
+          },
+          "403": {
+            "description": "Decrypted PspID not 8 digits / undecryptable, or decrypted email fails the regex (text/plain \"Malformed PSPID\", \"Malformed Email Address\" or both joined by \" & \")."
+          },
+          "500": {
+            "description": "email segment cannot be decrypted (decrypt is outside the Try).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": []
+      }
+    },
+    "/pension-practitioner/get-minimal-details-self": {
+      "get": {
+        "tags": [
+          "Minimal details"
+        ],
+        "summary": "Minimal details of the signed-in PSP (cached 1h)",
+        "operationId": "getMinimalDetailsSelf",
+        "x-downstream": {
+          "service": "if-hod",
+          "method": "GET",
+          "path": "/pension-online/psa-min-details/podp/pspid/{pspId}"
+        },
+        "description": "Proxied to **if-hod** as `GET /pension-online/psa-min-details/podp/pspid/{pspId}`.\n\nAuth: HMRC-PODSPP-ORG (PspID).\n\nServed from the minimal-detail cache when present and readable; otherwise fetched and cached.",
+        "responses": {
+          "200": {
+            "description": "Minimal details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MinimalDetails"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenEnrolment"
+          },
+          "500": {
+            "description": "Includes an upstream payload that fails MinimalDetails.reads.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "$ref": "#/components/responses/UpstreamPassThrough"
+          }
+        }
+      }
+    },
+    "/ping/ping": {
+      "get": {
+        "tags": [
+          "Platform"
+        ],
+        "summary": "Health check (bootstrap health.Routes)",
+        "operationId": "ping",
+        "description": "Auth: None.",
+        "responses": {
+          "200": {
+            "description": "Service is up."
+          }
+        },
+        "security": []
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "govukBearer": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "MDTP auth session token (Authorization header), validated with the auth service."
+      }
+    },
+    "schemas": {
+      "ErrorResponse": {
+        "type": "object",
+        "description": "Body produced by the bootstrap JsonErrorHandler.",
+        "properties": {
+          "statusCode": {
+            "type": "integer"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requested": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "statusCode",
+          "message"
+        ]
+      },
+      "PassThrough": {
+        "description": "Upstream response body returned as-is. Content-Type is text/plain unless the body matched the internal 'Response body' regex, in which case application/json."
+      },
+      "AddressWithoutId": {
+        "type": "object",
+        "properties": {
+          "addressLine1": {
+            "type": "string"
+          },
+          "addressLine2": {
+            "type": "string"
+          },
+          "addressLine3": {
+            "type": "string"
+          },
+          "addressLine4": {
+            "type": "string"
+          },
+          "postcode": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "addressLine1",
+          "addressLine2",
+          "country"
+        ]
+      },
+      "RegisterWithoutIdIndividualRequest": {
+        "type": "object",
+        "properties": {
+          "firstName": {
+            "type": "string"
+          },
+          "lastName": {
+            "type": "string"
+          },
+          "address": {
+            "$ref": "#/components/schemas/AddressWithoutId"
+          }
+        },
+        "required": [
+          "firstName",
+          "lastName",
+          "address"
+        ]
+      },
+      "OrganisationRegistrant": {
+        "type": "object",
+        "properties": {
+          "organisation": {
+            "type": "object",
+            "properties": {
+              "organisationName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "organisationName"
+            ]
+          },
+          "address": {
+            "$ref": "#/components/schemas/AddressWithoutId"
+          }
+        },
+        "required": [
+          "organisation",
+          "address"
+        ]
+      },
+      "OrganisationWithId": {
+        "type": "object",
+        "description": "Read with Organisation.reads. Characters outside [a-zA-Z0-9- '&/] are stripped from organisationName. A missing field or unknown organisationType currently yields 500 (JsResultException thrown in the action).",
+        "properties": {
+          "organisationName": {
+            "type": "string"
+          },
+          "organisationType": {
+            "type": "string",
+            "enum": [
+              "Corporate Body",
+              "Not Specified",
+              "LLP",
+              "Partnership",
+              "Unincorporated Body"
+            ]
+          }
+        },
+        "required": [
+          "organisationName",
+          "organisationType"
+        ]
+      },
+      "RegisterWithIdAddress": {
+        "type": "object",
+        "description": "UK address (countryCode GB, postalCode required) or international address.",
+        "properties": {
+          "addressLine1": {
+            "type": "string"
+          },
+          "addressLine2": {
+            "type": "string"
+          },
+          "addressLine3": {
+            "type": "string"
+          },
+          "addressLine4": {
+            "type": "string"
+          },
+          "countryCode": {
+            "type": "string"
+          },
+          "postalCode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "addressLine1",
+          "countryCode"
+        ]
+      },
+      "RegisterWithIdResponse": {
+        "type": "object",
+        "properties": {
+          "safeId": {
+            "type": "string"
+          },
+          "sapNumber": {
+            "type": "string"
+          },
+          "isAnIndividual": {
+            "type": "boolean"
+          },
+          "individual": {
+            "type": "object",
+            "properties": {
+              "firstName": {
+                "type": "string"
+              },
+              "middleName": {
+                "type": "string"
+              },
+              "lastName": {
+                "type": "string"
+              },
+              "dateOfBirth": {
+                "type": "string"
+              }
+            }
+          },
+          "organisation": {
+            "type": "object",
+            "properties": {
+              "organisationName": {
+                "type": "string"
+              },
+              "isAGroup": {
+                "type": "boolean"
+              },
+              "organisationType": {
+                "type": "string"
+              }
+            }
+          },
+          "address": {
+            "$ref": "#/components/schemas/RegisterWithIdAddress"
+          },
+          "contactDetails": {
+            "type": "object",
+            "properties": {
+              "primaryPhoneNumber": {
+                "type": "string"
+              },
+              "secondaryPhoneNumber": {
+                "type": "string"
+              },
+              "faxNumber": {
+                "type": "string"
+              },
+              "emailAddress": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "required": [
+          "safeId",
+          "sapNumber",
+          "isAnIndividual",
+          "address",
+          "contactDetails"
+        ]
+      },
+      "RegisterWithoutIdResponse": {
+        "type": "object",
+        "properties": {
+          "safeId": {
+            "type": "string"
+          },
+          "sapNumber": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "safeId",
+          "sapNumber"
+        ]
+      },
+      "PspUserAnswers": {
+        "type": "object",
+        "description": "Frontend user-answers shape used for subscription (input) and returned by getPsp-self (output). Key paths: subscriptionType (\"Variation\" selects the amendment transform), pspId (variation), existingPSP.isExistingPSP / existingPSP.existingPSPId, registrationInfo.{legalStatus, customerType, idType, idNumber, sapNumber}, individualDetails.{firstName,lastName} or name, contactAddress.{addressLine1..4, country, postcode}, email, phone, nameChange, addressChange; output also has applicationDate.",
+        "additionalProperties": true
+      },
+      "MinimalDetails": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string"
+          },
+          "isPsaSuspended": {
+            "type": "boolean"
+          },
+          "organisationName": {
+            "type": "string"
+          },
+          "individualDetails": {
+            "type": "object",
+            "properties": {
+              "firstName": {
+                "type": "string"
+              },
+              "middleName": {
+                "type": "string"
+              },
+              "lastName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "firstName",
+              "lastName"
+            ]
+          },
+          "rlsFlag": {
+            "type": "boolean"
+          },
+          "deceasedFlag": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "email",
+          "isPsaSuspended",
+          "rlsFlag",
+          "deceasedFlag"
+        ]
+      },
+      "EmailEvents": {
+        "type": "object",
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "event": {
+                  "type": "string",
+                  "enum": [
+                    "Sent",
+                    "Delivered",
+                    "PermanentBounce",
+                    "Opened",
+                    "Complained"
+                  ]
+                },
+                "detected": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "event",
+                "detected"
+              ]
+            }
+          }
+        },
+        "required": [
+          "events"
+        ]
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "No active session or other auth failure (text/plain \"Failed to authorise user: <reason>\"); or, for the no-enrolment guard, no externalId (JSON ErrorResponse).",
+        "content": {
+          "text/plain": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ForbiddenEnrolment": {
+        "description": "Required enrolment (or its identifier) missing: text/plain \"Current user doesn't have a valid enrolment.\" or \"Enrolments not present\".",
+        "content": {
+          "text/plain": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "BadRequest": {
+        "description": "Missing/invalid input. JSON ErrorResponse from the error handler.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "ServerError": {
+        "description": "Unhandled exception (invalid upstream payload, failed transformation, malformed enrolment identifier, auth service error, ...).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "UpstreamMapped": {
+        "description": "Upstream non-200 mapped by handleErrorResponse: 400/403/404 returned with the upstream body; other 4xx with the same status as ErrorResponse; 5xx as 502 ErrorResponse; other non-200 statuses as 500.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      },
+      "UpstreamPassThrough": {
+        "description": "Upstream non-200 status and body returned unchanged (including 5xx).",
+        "content": {
+          "text/plain": {
+            "schema": {
+              "$ref": "#/components/schemas/PassThrough"
+            }
+          }
+        }
+      },
+      "BadGateway": {
+        "description": "Upstream 5xx (reported as 502 ErrorResponse).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorResponse"
+            }
+          }
+        }
+      }
+    }
+  }
+}
